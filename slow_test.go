@@ -457,6 +457,32 @@ func TestSourceInfo(t *testing.T) {
 	})
 }
 
+func TestMachOSplitDWARF(t *testing.T) {
+	if goversion.Compare(runtime.Version(), "go1.28") < 0 {
+		t.Skip("requires Go 1.28+ for -splitdwarf")
+	}
+	path := filepath.Join(t.TempDir(), "program")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags=-splitdwarf", "-o", path, "./testdata/wasm")
+	cmd.Env = append(os.Environ(), "GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=0")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+
+	f, err := Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	version, ok := getBuildVersionFromDwarf(f.fh)
+	require.True(t, ok)
+	require.Equal(t, runtime.Version(), version)
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	reader, err := OpenReader(bytes.NewReader(data))
+	require.NoError(t, err)
+	defer reader.Close()
+	_, err = reader.fh.getDwarf()
+	require.Error(t, err)
+}
+
 func TestDwarfString(t *testing.T) {
 	noStrip := false
 	getMatrix(t, nil, &noStrip, "dwarfString", func(t *testing.T, exe string) {
