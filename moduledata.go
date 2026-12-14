@@ -394,13 +394,13 @@ load:
 	md := vmd.toModuledata()
 	usesTypeDescriptors := usesGo127TypeLayout(f.FileInfo.goversion.Name)
 
-	// WebAssembly code addresses are function indices rather than ranges in
+	// WebAssembly function indices (wasm) and logical PCs (wasm32) are outside
 	// linear memory, so the native text-section validation does not apply. The
 	// pclntab and types still have to point into linear memory; use those ranges
 	// to reject false matches for the pclntab pointer. Go 1.27 stores typelink
 	// descriptors inline at the beginning of the types region instead of in a
 	// separate typelinks slice.
-	if f.FileInfo.Arch == ArchWASM {
+	if f.FileInfo.Arch == ArchWASM || f.FileInfo.Arch == ArchWASM32 {
 		if !validWasmModuledata(md, secSize, usesTypeDescriptors) {
 			if fromSymbol {
 				return moduledata{}, errors.New("WebAssembly moduledata at symbol address failed memory validation")

@@ -46,6 +46,13 @@ Run `go generate` and new compiler releases will be generated from the git tags.
 
 ## Functionality
 
+### WebAssembly
+
+GoRE distinguishes `js/wasm` and `wasip1/wasm` (8-byte Go pointers) from
+`wasip1/wasm32` (4-byte Go pointers, Go 1.28+). Function addresses are
+function indices on `wasm` and logical PCs that include the module's text
+base on `wasm32`. Neither is an offset into linear memory.
+
 ### Go compiler
 
 The library has functionality for guessing the compiler version used. It

@@ -47,7 +47,10 @@ func openWasm(r io.ReaderAt) (*wasmFile, error) {
 		return nil, err
 	}
 
-	return &wasmFile{module: module, memory: memory, reader: r}, nil
+	// The Go pointer size lives in the pclntab header. Keep the table for
+	// later lookups, but allow modules without Go metadata to open as before.
+	pclntab, _ := searchSectionForTab(memory, binary.LittleEndian)
+	return &wasmFile{module: module, memory: memory, pclntab: pclntab, reader: r}, nil
 }
 
 func buildWasmMemory(module *wasmir.Module) ([]byte, error) {
@@ -149,9 +152,10 @@ func wasmConstExpression(module *wasmir.Module, expression []wasmir.Instruction,
 var _ fileHandler = (*wasmFile)(nil)
 
 type wasmFile struct {
-	module *wasmir.Module
-	memory []byte
-	reader io.ReaderAt
+	module  *wasmir.Module
+	memory  []byte
+	pclntab []byte
+	reader  io.ReaderAt
 }
 
 func (w *wasmFile) Close() error {
@@ -251,11 +255,15 @@ func readWasmName(r *bytes.Reader) (string, error) {
 
 func (w *wasmFile) getFileInfo() *FileInfo {
 	version, _ := w.getVersion()
+	arch, wordSize := ArchWASM, intSize64
+	if len(w.pclntab) >= 8 && w.pclntab[7] == intSize32 {
+		arch, wordSize = ArchWASM32, intSize32
+	}
 	return &FileInfo{
-		Arch:      ArchWASM,
+		Arch:      arch,
 		OS:        wasmOS(w.module),
 		ByteOrder: binary.LittleEndian,
-		WordSize:  intSize64,
+		WordSize:  wordSize,
 		goversion: version,
 	}
 }
@@ -273,11 +281,10 @@ func wasmOS(module *wasmir.Module) string {
 }
 
 func (w *wasmFile) getPCLNTABData() (uint64, []byte, error) {
-	data, err := searchSectionForTab(w.memory, binary.LittleEndian)
-	if err != nil {
-		return 0, nil, err
+	if w.pclntab == nil {
+		return 0, nil, ErrNoPCLNTab
 	}
-	return uint64(len(w.memory) - len(data)), data, nil
+	return uint64(len(w.memory) - len(w.pclntab)), w.pclntab, nil
 }
 
 func (w *wasmFile) moduledataSection() string {
