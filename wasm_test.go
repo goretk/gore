@@ -5,12 +5,36 @@
 package gore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
+	"github.com/eliben/watgo"
 	"github.com/eliben/watgo/wasmir"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWasm32LogicalPCs(t *testing.T) {
+	// A wasm32 pclntab at 32 and moduledata at 128, without build info.
+	// The text and etext words start at 128 + 22*4. A custom -T can place
+	// the logical text base between page boundaries.
+	module, err := watgo.ParseWAT([]byte(`(module
+		(memory 1)
+		(data (i32.const 32) "\f1\ff\ff\ff\00\00\01\04")
+		(data (i32.const 128) "\20\00\00\00")
+		(data (i32.const 216) "\40\12\00\e0\50\12\00\e0")
+	)`))
+	require.NoError(t, err)
+	raw, err := watgo.EncodeWASM(module)
+	require.NoError(t, err)
+	f, err := OpenReader(bytes.NewReader(raw))
+	require.NoError(t, err)
+	defer f.Close()
+	require.Equal(t, ArchWASM32, f.FileInfo.Arch)
+	require.Equal(t, intSize32, f.FileInfo.WordSize)
+	require.NoError(t, f.initPclntab())
+	require.Equal(t, uint64(0xe0001240), f.runtimeText)
+}
 
 func TestBuildWasmMemory(t *testing.T) {
 	module := &wasmir.Module{

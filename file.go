@@ -411,8 +411,7 @@ func (f *GoFile) initPclntab() error {
 		f.pclntabAddr = addr
 		f.pclntabBytes = data
 
-		// Go's WebAssembly pclntab uses function indices directly and does not
-		// have a runtime.text address in linear memory.
+		// GOARCH=wasm uses function indices directly. wasm32 uses PC offsets.
 		if f.FileInfo.Arch == ArchWASM {
 			f.runtimeText = 0
 			return
@@ -440,6 +439,12 @@ func (f *GoFile) initPclntab() error {
 		// At this point, we don't know what compiler version was used so we can't parse the moduledata structure.
 		// We do know the field in different structure versions so we can check these offsets and see if the fall
 		// within the text section.
+		if f.FileInfo.Arch == ArchWASM32 {
+			// The linker places logical PCs above linear memory. The exact
+			// base is in moduledata and can be overridden with -T.
+			f.runtimeText, f.pclntabError = f.findRuntimeText(uint64(len(moddataSection)), 1<<32, f.pclntabAddr, moddataSection)
+			return
+		}
 		textStart, textData, err := f.fh.getCodeSection()
 		if err != nil {
 			f.pclntabError = fmt.Errorf("failed to get the file's text section: %w", err)
@@ -615,10 +620,11 @@ type FileInfo struct {
 }
 
 const (
-	ArchAMD64 = "amd64"
-	ArchARM   = "arm"
-	ArchARM64 = "arm64"
-	Arch386   = "i386"
-	ArchMIPS  = "mips"
-	ArchWASM  = "wasm"
+	ArchAMD64  = "amd64"
+	ArchARM    = "arm"
+	ArchARM64  = "arm64"
+	Arch386    = "i386"
+	ArchMIPS   = "mips"
+	ArchWASM   = "wasm"
+	ArchWASM32 = "wasm32"
 )

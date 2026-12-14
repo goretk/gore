@@ -161,11 +161,21 @@ func TestOpenAndCloseFile(t *testing.T) {
 }
 
 func TestWasmOpen(t *testing.T) {
-	for _, goos := range []string{"js", "wasip1"} {
-		t.Run(goos, func(t *testing.T) {
+	for _, target := range []struct {
+		os, arch string
+		wordSize int
+	}{
+		{"js", ArchWASM, intSize64},
+		{"wasip1", ArchWASM, intSize64},
+		{"wasip1", ArchWASM32, intSize32},
+	} {
+		t.Run(target.os+"/"+target.arch, func(t *testing.T) {
+			if target.arch == ArchWASM32 && goversion.Compare(runtime.Version(), "go1.28") < 0 {
+				t.Skip("wasip1/wasm32 requires Go 1.28+")
+			}
 			wasmPath := filepath.Join(t.TempDir(), "gore-test.wasm")
 			cmd := exec.Command("go", "build", "-o", wasmPath, "./testdata/wasm")
-			cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=wasm", "CGO_ENABLED=0")
+			cmd.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(output))
 
@@ -173,9 +183,9 @@ func TestWasmOpen(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, file.Close()) })
 
-			require.Equal(t, ArchWASM, file.FileInfo.Arch)
-			require.Equal(t, goos, file.FileInfo.OS)
-			require.Equal(t, intSize64, file.FileInfo.WordSize)
+			require.Equal(t, target.arch, file.FileInfo.Arch)
+			require.Equal(t, target.os, file.FileInfo.OS)
+			require.Equal(t, target.wordSize, file.FileInfo.WordSize)
 			require.NotEmpty(t, file.BuildID)
 
 			version, err := file.GetCompilerVersion()
@@ -209,6 +219,20 @@ func TestWasmOpen(t *testing.T) {
 			require.True(t, ok)
 			require.NotNil(t, parsed.Module)
 			require.NotEmpty(t, parsed.Memory)
+
+			if target.arch == ArchWASM32 {
+				text := moduledata.Text()
+				require.GreaterOrEqual(t, text.Address, uint64(len(parsed.Memory)))
+				tab, err := file.PCLNTab()
+				require.NoError(t, err)
+				main := tab.LookupFunc("main.main")
+				require.NotNil(t, main)
+				require.GreaterOrEqual(t, main.Entry, text.Address)
+				require.LessOrEqual(t, main.End, text.Address+text.Length)
+				src, line, _ := tab.PCToLine(main.Entry)
+				require.Equal(t, "main.go", filepath.Base(src))
+				require.Positive(t, line)
+			}
 
 			_, err = file.fh.getDwarf()
 			require.ErrorIs(t, err, ErrUnsupportedDwarf)
