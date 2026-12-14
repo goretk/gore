@@ -12,6 +12,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -177,9 +179,44 @@ func (m *machoFile) getBuildID() (string, error) {
 	return parseBuildIDFromRaw(data)
 }
 
-// getDwarf mostly a copy of github.com/blacktop/go-macho.File.DWARF() function
-// removes dependency on github.com/blacktop/go-dwarf package
+// OpenMachODSYM opens the companion Mach-O in the .dSYM bundle next to path.
+// The companion must match the architecture and LC_UUID of image.
+// The caller must close the returned file.
+func OpenMachODSYM(path string, image *macho.File) (*macho.File, error) {
+	id := image.UUID()
+	if id == nil || id.UUID == (types.UUID{}) {
+		return nil, fmt.Errorf("Mach-O image has no usable UUID")
+	}
+	name := filepath.Join(path+".dSYM", "Contents", "Resources", "DWARF", filepath.Base(path))
+	debugFile, err := macho.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	debugID := debugFile.UUID()
+	if debugFile.Type != types.MH_DSYM || debugFile.CPU != image.CPU || debugFile.SubCPU != image.SubCPU ||
+		debugID == nil || debugID.UUID != id.UUID {
+		debugFile.Close()
+		return nil, fmt.Errorf("dSYM %q does not match Mach-O image", name)
+	}
+	return debugFile, nil
+}
+
 func (m *machoFile) getDwarf() (*dwarf.Data, error) {
+	d, err := machoDWARF(m.file)
+	f, ok := m.reader.(*os.File)
+	if err == nil || !ok {
+		return d, err
+	}
+	companion, openErr := OpenMachODSYM(f.Name(), m.file)
+	if openErr != nil {
+		return nil, err
+	}
+	defer companion.Close()
+	return machoDWARF(companion)
+}
+
+// Decode sections with the standard library's debug/dwarf package.
+func machoDWARF(file *macho.File) (*dwarf.Data, error) {
 	dwarfSuffix := func(s *types.Section) string {
 		switch {
 		case strings.HasPrefix(s.Name, "__debug_"):
@@ -198,16 +235,25 @@ func (m *machoFile) getDwarf() (*dwarf.Data, error) {
 
 		if len(b) >= 12 && string(b[:4]) == "ZLIB" {
 			dlen := binary.BigEndian.Uint64(b[4:12])
-			dbuf := make([]byte, dlen)
+			// Limit expansion of automatically discovered debug files.
+			const maxDSYMSectionSize = 1 << 30
+			if file.Type == types.MH_DSYM && dlen > maxDSYMSectionSize {
+				return nil, fmt.Errorf("DWARF section %s exceeds decompression limit", s.Name)
+			}
 			r, err := zlib.NewReader(bytes.NewBuffer(b[12:]))
 			if err != nil {
 				return nil, err
 			}
-			if _, err := io.ReadFull(r, dbuf); err != nil {
+			dbuf, err := io.ReadAll(io.LimitReader(r, int64(dlen)+1))
+			closeErr := r.Close()
+			if err != nil {
 				return nil, err
 			}
-			if err := r.Close(); err != nil {
-				return nil, err
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			if uint64(len(dbuf)) != dlen {
+				return nil, fmt.Errorf("invalid decompressed size for DWARF section %s", s.Name)
 			}
 			b = dbuf
 		}
@@ -218,7 +264,7 @@ func (m *machoFile) getDwarf() (*dwarf.Data, error) {
 	// are the ones the debug/dwarf package uses.
 	// Don't bother loading others.
 	var dat = map[string][]byte{"abbrev": nil, "info": nil, "str": nil, "line": nil, "ranges": nil}
-	for _, s := range m.file.Sections {
+	for _, s := range file.Sections {
 		suffix := dwarfSuffix(s)
 		if suffix == "" {
 			continue
@@ -239,7 +285,7 @@ func (m *machoFile) getDwarf() (*dwarf.Data, error) {
 	}
 
 	// Look for DWARF4 .debug_types sections and DWARF5 sections.
-	for i, s := range m.file.Sections {
+	for i, s := range file.Sections {
 		suffix := dwarfSuffix(s)
 		if suffix == "" {
 			continue
