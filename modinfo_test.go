@@ -12,6 +12,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBuildInfoCompilerVersion(t *testing.T) {
+	known := ResolveGoVersion("go1.23.0")
+	require.NotNil(t, known)
+	require.Same(t, known, buildInfoCompilerVersion("go1.23.0 X:foo"))
+
+	for _, tc := range []struct{ raw, want string }{
+		{"go1.999.1", "go1.999.1"},
+		{"go1.999rc1", "go1.999rc1"},
+		{"go1.999beta2 X:foo", "go1.999beta2"},
+		{"go1.999.0-X:foo", "go1.999.0"},
+		{"go1.999-devel_abcdef Mon Jan 2 15:04:05 2006 +0000", "go1.999-devel_abcdef"},
+		{"devel go1.999-abcdef Mon Jan 2 15:04:05 2006 +0000", "go1.999-abcdef"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			require.Nil(t, ResolveGoVersion(tc.raw))
+			require.Equal(t, &GoVersion{Name: tc.want}, buildInfoCompilerVersion(tc.raw))
+		})
+	}
+	for _, raw := range []string{"", "devel", "unknown", "go1.", "go1.2.3.4", "go1234"} {
+		require.Nil(t, buildInfoCompilerVersion(raw), raw)
+	}
+}
+
 func TestBuildInfo(t *testing.T) {
 	goldFiles, err := getGoldenResources()
 	if err != nil || len(goldFiles) == 0 {

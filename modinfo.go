@@ -9,7 +9,9 @@ import (
 	"debug/buildinfo"
 	"errors"
 	"fmt"
+	"go/version"
 	"runtime/debug"
+	"strings"
 )
 
 var (
@@ -37,11 +39,26 @@ func (f *GoFile) extractBuildInfo() (*BuildInfo, error) {
 	}
 
 	result := &BuildInfo{
-		Compiler: ResolveGoVersion(info.GoVersion),
+		Compiler: buildInfoCompilerVersion(info.GoVersion),
 		ModInfo:  info,
 	}
 
 	return result, nil
+}
+
+// Build info identifies the compiler even when the generated release table
+// predates it. Keep this fallback out of scans for arbitrary version strings.
+func buildInfoCompilerVersion(raw string) *GoVersion {
+	name, _, _ := strings.Cut(strings.TrimPrefix(raw, "devel "), " ")
+	if known := ResolveGoVersion(name); known != nil {
+		return known
+	}
+	// Drop GOEXPERIMENT flags but retain development build identifiers.
+	name, _, _ = strings.Cut(name, "-X:")
+	if !strings.HasPrefix(name, "go1.") || !version.IsValid(name) {
+		return nil
+	}
+	return &GoVersion{Name: name}
 }
 
 // These sentinels are used by cmd/go to delimit the module information string.
